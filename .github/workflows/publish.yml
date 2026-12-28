@@ -8,6 +8,7 @@ on:
 jobs:
   publish:
     runs-on: ubuntu-24.04
+    timeout-minutes: 360
     permissions:
       contents: read
       packages: write
@@ -36,26 +37,31 @@ jobs:
           df -h /mnt || true
 
       - name: Build and push
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          ok=0
-          for attempt in 1 2 3; do
-            echo "push attempt ${attempt}"
-            if docker buildx build \
-              --platform linux/amd64 \
-              --push \
-              --progress=plain \
-              -t ghcr.io/rustyaos/minimax-h3-sulphur:cuda13.2 \
-              -t ghcr.io/rustyaos/minimax-h3-sulphur:latest \
-              .; then
-              ok=1
-              break
-            fi
-            echo "push attempt ${attempt} failed"
-            sleep 20
-          done
-          test "$ok" = 1
+          df -h
+          docker buildx create --use --name h3builder --driver docker-container
+          docker buildx build \
+            --builder h3builder \
+            --platform linux/amd64 \
+            --progress=plain \
+            --output type=oci,dest="$HOME/h3-oci.tar" \
+            -t ghcr.io/rustyaos/minimax-h3-sulphur:cuda13.2 \
+            .
+          df -h
+          curl -fsSL -o "$HOME/regctl" \
+            https://github.com/regclient/regclient/releases/download/v0.12.1/regctl-linux-amd64
+          chmod +x "$HOME/regctl"
+          export PATH="$HOME:$PATH"
+          echo "${GH_TOKEN}" | regctl registry login ghcr.io -u "${{ github.actor }}" --pass-stdin
+          # Chunk layers over 100 MB so GHCR does not 504 on one giant PUT.
+          regctl registry set --blob-chunk 52428800 --blob-max 104857600 ghcr.io
+          regctl image import "ocidir://$HOME/h3-oci:cuda13.2" "$HOME/h3-oci.tar"
+          regctl image copy "ocidir://$HOME/h3-oci:cuda13.2" ghcr.io/rustyaos/minimax-h3-sulphur:cuda13.2
+          regctl image copy ghcr.io/rustyaos/minimax-h3-sulphur:cuda13.2 ghcr.io/rustyaos/minimax-h3-sulphur:latest
+          regctl manifest head ghcr.io/rustyaos/minimax-h3-sulphur:cuda13.2
           df -h
 
       - name: Make package public
