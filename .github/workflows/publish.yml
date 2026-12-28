@@ -1,0 +1,76 @@
+name: Publish Sulphur H3 image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      - name: Download Sulphur and H3 weights
+        run: |
+          set -euo pipefail
+          mkdir -p models/diffusion_models models/text_encoders models/vae
+          download() {
+            local url="$1" dest="$2" expect="$3" sha="$4"
+            curl -L --fail --retry 8 --retry-delay 4 --retry-all-errors -o "$dest" "$url"
+            local size
+            size=$(stat -c%s "$dest")
+            echo "$dest size=$size expect=$expect"
+            test "$size" = "$expect"
+            echo "$sha  $dest" | sha256sum -c -
+          }
+          download \
+            "https://huggingface.co/n3k0d3v/Sulphur3-INT8-ConvRot/resolve/main/sulphur3-int8-convrot.safetensors" \
+            models/diffusion_models/sulphur3-int8-convrot.safetensors \
+            20948332732 \
+            3041e4158d495e8dc39c12485991432d80f2ba2cbd91f17a27dbe356858d4f08
+          download \
+            "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors" \
+            models/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors \
+            15687142551 \
+            35a88d51044231fe332301d7a62aa81e3f2cba62febeb446e2c1e3e0ef76f2c6
+          download \
+            "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_int8_convrot.safetensors" \
+            models/vae/minimax_h3_video_vae_int8_convrot.safetensors \
+            2811065184 \
+            52a2c8c73583c86e4f41cdcce3a6ad0ea562987bc0bf3d60a0cef5f5c8e60c0e
+          download \
+            "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors" \
+            models/vae/minimax_h3_audio_vae_fp32.safetensors \
+            605254808 \
+            8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48
+          df -h /
+          ls -lh models/diffusion_models models/text_encoders models/vae
+
+      - name: Build and push
+        run: |
+          set -euo pipefail
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker buildx build \
+            --platform linux/amd64 \
+            --push \
+            -t ghcr.io/rustyaos/minimax-h3-sulphur:cuda13.2 \
+            -t ghcr.io/rustyaos/minimax-h3-sulphur:latest \
+            .
+
+      - name: Make package public
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api --method PATCH \
+            -H "Accept: application/vnd.github+json" \
+            /user/packages/container/minimax-h3-sulphur \
+            -f visibility=public || true
