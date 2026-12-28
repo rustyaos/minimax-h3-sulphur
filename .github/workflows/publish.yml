@@ -39,13 +39,23 @@ jobs:
         run: |
           set -euo pipefail
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker buildx build \
-            --platform linux/amd64 \
-            --push \
-            --progress=plain \
-            -t ghcr.io/rustyaos/minimax-h3-sulphur:cuda13.2 \
-            -t ghcr.io/rustyaos/minimax-h3-sulphur:latest \
-            .
+          ok=0
+          for attempt in 1 2 3; do
+            echo "push attempt ${attempt}"
+            if docker buildx build \
+              --platform linux/amd64 \
+              --push \
+              --progress=plain \
+              -t ghcr.io/rustyaos/minimax-h3-sulphur:cuda13.2 \
+              -t ghcr.io/rustyaos/minimax-h3-sulphur:latest \
+              .; then
+              ok=1
+              break
+            fi
+            echo "push attempt ${attempt} failed"
+            sleep 20
+          done
+          test "$ok" = 1
           df -h
 
       - name: Make package public
