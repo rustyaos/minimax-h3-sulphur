@@ -42,29 +42,20 @@ jobs:
         run: |
           set -euo pipefail
           df -h
-          # docker driver keeps one copy of the image. The previous OCI export
-          # plus buildkit cache filled the 145 GB runner disk.
+          # Weights are already split into separate layers, so the old 40 GB
+          # blob is gone. docker save needed another ~50 GB and the runner
+          # only had 58 GB free after the build.
+          echo "${GH_TOKEN}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker buildx build \
             --platform linux/amd64 \
             --load \
             --progress=plain \
-            -t minimax-h3-sulphur:cuda13.2 \
+            -t ghcr.io/rustyaos/minimax-h3-sulphur:cuda13.2 \
+            -t ghcr.io/rustyaos/minimax-h3-sulphur:latest \
             .
           df -h
-          docker save -o "$HOME/h3.tar" minimax-h3-sulphur:cuda13.2
-          docker image rm minimax-h3-sulphur:cuda13.2
-          docker builder prune -af || true
-          df -h
-          curl -fsSL -o "$HOME/regctl" \
-            https://github.com/regclient/regclient/releases/download/v0.12.1/regctl-linux-amd64
-          chmod +x "$HOME/regctl"
-          export PATH="$HOME:$PATH"
-          echo "${GH_TOKEN}" | regctl registry login ghcr.io -u "${{ github.actor }}" --pass-stdin
-          # Chunk layers over 100 MB so GHCR does not 504 on one giant PUT.
-          regctl registry set --blob-chunk 52428800 --blob-max 104857600 ghcr.io
-          regctl image import ghcr.io/rustyaos/minimax-h3-sulphur:cuda13.2 "$HOME/h3.tar"
-          regctl image copy ghcr.io/rustyaos/minimax-h3-sulphur:cuda13.2 ghcr.io/rustyaos/minimax-h3-sulphur:latest
-          regctl manifest head ghcr.io/rustyaos/minimax-h3-sulphur:cuda13.2
+          docker push ghcr.io/rustyaos/minimax-h3-sulphur:cuda13.2
+          docker push ghcr.io/rustyaos/minimax-h3-sulphur:latest
           df -h
 
       - name: Make package public
