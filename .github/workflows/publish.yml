@@ -16,44 +16,24 @@ jobs:
 
       - name: Free runner disk
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
-          df -h /
-
-      - name: Download Sulphur and H3 weights
-        run: |
-          set -euo pipefail
-          mkdir -p models/diffusion_models models/text_encoders models/vae
-          download() {
-            local url="$1" dest="$2" expect="$3" sha="$4"
-            curl -L --fail --retry 8 --retry-delay 4 --retry-all-errors -o "$dest" "$url"
-            local size
-            size=$(stat -c%s "$dest")
-            echo "$dest size=$size expect=$expect"
-            test "$size" = "$expect"
-            echo "$sha  $dest" | sha256sum -c -
-          }
-          download \
-            "https://huggingface.co/n3k0d3v/Sulphur3-INT8-ConvRot/resolve/main/sulphur3-int8-convrot.safetensors" \
-            models/diffusion_models/sulphur3-int8-convrot.safetensors \
-            20948332732 \
-            3041e4158d495e8dc39c12485991432d80f2ba2cbd91f17a27dbe356858d4f08
-          download \
-            "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors" \
-            models/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors \
-            15687142551 \
-            35a88d51044231fe332301d7a62aa81e3f2cba62febeb446e2c1e3e0ef76f2c6
-          download \
-            "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_int8_convrot.safetensors" \
-            models/vae/minimax_h3_video_vae_int8_convrot.safetensors \
-            2811065184 \
-            52a2c8c73583c86e4f41cdcce3a6ad0ea562987bc0bf3d60a0cef5f5c8e60c0e
-          download \
-            "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors" \
-            models/vae/minimax_h3_audio_vae_fp32.safetensors \
-            605254808 \
-            8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48
-          df -h /
-          ls -lh models/diffusion_models models/text_encoders models/vae
+          set -euxo pipefail
+          df -h
+          lsblk
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/share/chromium /usr/local/share/powershell /opt/microsoft /opt/google
+          sudo docker system prune -af || true
+          # Prefer the larger mount for Docker data when the runner exposes one.
+          root_free=$(df -Pk / | awk 'NR==2 {print $4}')
+          mnt_free=$(df -Pk /mnt | awk 'NR==2 {print $4}')
+          data_root=/var/lib/docker
+          if [ "${mnt_free:-0}" -gt "${root_free:-0}" ]; then
+            sudo mkdir -p /mnt/docker
+            data_root=/mnt/docker
+          fi
+          echo "{\"data-root\":\"${data_root}\",\"features\":{\"containerd-snapshotter\":false}}" | sudo tee /etc/docker/daemon.json
+          sudo systemctl restart docker
+          sudo docker info -f '{{.Driver}} {{.DockerRootDir}}'
+          df -h
+          df -h /mnt || true
 
       - name: Build and push
         run: |
@@ -62,9 +42,11 @@ jobs:
           docker buildx build \
             --platform linux/amd64 \
             --push \
+            --progress=plain \
             -t ghcr.io/rustyaos/minimax-h3-sulphur:cuda13.2 \
             -t ghcr.io/rustyaos/minimax-h3-sulphur:latest \
             .
+          df -h
 
       - name: Make package public
         env:
